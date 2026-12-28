@@ -1,0 +1,17 @@
+{
+  "upstream": "gelenmedya/rustyfiles",
+  "nativeCommit": "84232883c6d85cfca0d65e0017b19f3f9538b622",
+  "toolchain": "1.100.1",
+  "target": "x86_64-pc-windows-msvc",
+  "patches": ["personal-build/patches/folder-defaults.patch"],
+  "featureTests": { "package": "rf-app", "filter": "layouts::tests" },
+  "checkPackages": ["rf-app", "rf-win", "rf-core"],
+  "buildPackages": ["rf-app", "rf-dialog", "rf-shellguard", "rf-elevate", "rf-launcher"],
+  "binaries": [
+    "rustyfiles.exe",
+    "directlook.exe",
+    "rustyfiles-shellguard.exe",
+    "rustyfiles-elevated.exe",
+    "rustyfiles_dialog.dll"
+  ]
+}

@@ -1,0 +1,100 @@
+name: Personal build
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  push:
+    branches: [personal-build]
+    paths:
+      - '.gitattributes'
+      - '.github/workflows/personal-build.yml'
+      - 'personal-build/**'
+      - 'scripts/personal-build*'
+      - 'scripts/cargo-guard.*'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if a downloadable artifact already exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: personal-build
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'sino87/rustyfiles' && github.ref == 'refs/heads/personal-build'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      decision: ${{ steps.check.outputs.decision }}
+      tag: ${{ steps.check.outputs.tag }}
+      sha: ${{ steps.check.outputs.sha }}
+      input: ${{ steps.check.outputs.input }}
+      artifact: ${{ steps.check.outputs.artifact }}
+      toolchain: ${{ steps.check.outputs.toolchain }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test build decisions and packaging
+        shell: pwsh
+        run: ./scripts/personal-build.tests.ps1
+      - name: Check latest stable release and existing artifacts
+        id: check
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_BUILD: ${{ inputs.force || false }}
+        run: ./scripts/personal-build.ps1 -Action Check -Force:($env:FORCE_BUILD -eq 'true')
+
+  build:
+    needs: check
+    if: needs.check.outputs.decision == 'build'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      STABLE_TAG: ${{ needs.check.outputs.tag }}
+      STABLE_SHA: ${{ needs.check.outputs.sha }}
+      BUILD_INPUT: ${{ needs.check.outputs.input }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: controller
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: gelenmedya/rustyfiles
+          ref: ${{ needs.check.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - name: Apply verified patches
+        shell: pwsh
+        run: ./controller/scripts/personal-build.ps1 -Action Prepare -Source ./source -SourceSha $env:STABLE_SHA -Tag $env:STABLE_TAG -ExpectedInput $env:BUILD_INPUT
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: ${{ needs.check.outputs.toolchain }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: source -> target
+          shared-key: personal-x64
+      - name: Test folder defaults, check, build and package
+        shell: pwsh
+        run: ./controller/scripts/personal-build.ps1 -Action Build -Source ./source -SourceSha $env:STABLE_SHA -Tag $env:STABLE_TAG -ExpectedInput $env:BUILD_INPUT -OutputDirectory ./dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ needs.check.outputs.artifact }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 30
